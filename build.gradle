@@ -7,7 +7,7 @@ android {
  namespace 'ir.sarvaght'
  compileSdk 36
  defaultConfig {
-  applicationId 'ir.sarvaght'
+  applicationId 'ir.sarvaght.parallel'
   minSdk 28
   targetSdk 36
   versionCode 4

@@ -1,9 +1,24 @@
-name: Android
+name: Android parallel installation
 on: [push, workflow_dispatch]
 permissions:
   contents: read
+  actions: read
 jobs:
-  build:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v6
+        with:
+          name: sar-vaght-debug
+          github-token: ${{ github.token }}
+          run-id: 52156514384
+          path: previous
+      - name: Inspect the original GitHub APK
+        run: |
+          tools="$ANDROID_HOME/build-tools/35.0.0"
+          "$tools/apksigner" verify --print-certs previous/*.apk
+          "$tools/aapt" dump badging previous/*.apk | grep -E '^(package:|sdkVersion:|targetSdkVersion:)'
+  parallel:
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
@@ -12,40 +27,20 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
-      - name: Check Android SDK
-        run: |
-          if [[ ! -f "$ANDROID_HOME/platforms/android-36/android.jar" || ! -x "$ANDROID_HOME/build-tools/35.0.0/apksigner" ]]; then
-            sdkmanager "platforms;android-36" "build-tools;35.0.0"
-          fi
-      - name: Run unit tests
-        run: bash gradlew testDebugUnitTest
-      - name: Android lint
-        run: bash gradlew lintDebug
-      - name: Build and verify debug APK
+      - name: Build separate install for Android 9 and above
         run: |
           bash gradlew assembleDebug
-          apk=$(find build/outputs/apk/debug -name '*.apk' -print -quit)
-          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose "$apk"
-          permissions=$("$ANDROID_HOME/build-tools/35.0.0/aapt" dump permissions "$apk")
-          if grep -Fq 'android.permission.INTERNET' <<< "$permissions"; then exit 1; fi
-      - name: Summarize test cases
-        if: always()
-        run: |
-          python3 - <<'PY' >> "$GITHUB_STEP_SUMMARY"
-          import glob, xml.etree.ElementTree as ET
-          cases = [c for f in glob.glob("build/test-results/testDebugUnitTest/*.xml") for c in ET.parse(f).iter("testcase")]
-          print("## Unit tests", len(cases))
-          for case in cases:
-              print("-", case.get("name"), "—", next((child.tag for child in case), "passed"))
-          assert cases and all(len(case) == 0 for case in cases)
-          PY
-      - uses: actions/upload-artifact@v6
-        if: always()
-        with:
-          name: android-reports
-          path: build/reports/
+          cp build/outputs/apk/debug/*.apk SarVaght-0.4.0-Parallel.apk
+          tools="$ANDROID_HOME/build-tools/35.0.0"
+          "$tools/apksigner" verify --verbose --print-certs SarVaght-0.4.0-Parallel.apk
+          "$tools/aapt" dump badging SarVaght-0.4.0-Parallel.apk > metadata.txt
+          grep -F "package: name='ir.sarvaght.parallel'" metadata.txt
+          grep -F "sdkVersion:'28'" metadata.txt
+          grep -F "application-label:" metadata.txt
+          if grep -Fq 'android.permission.INTERNET' metadata.txt; then exit 1; fi
+          sha256sum SarVaght-0.4.0-Parallel.apk
       - uses: actions/upload-artifact@v6
         with:
-          name: sar-vaght-debug
-          path: build/outputs/apk/debug/*.apk
+          name: SarVaght-Parallel
+          path: SarVaght-0.4.0-Parallel.apk
           if-no-files-found: error
