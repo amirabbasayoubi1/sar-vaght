@@ -47,9 +47,11 @@ fun advance(t:Long,unit:Int,n:Int,anchor:Int):Long {
     if(unit<=2)return local(t).plusDays(n.toLong()*(if(unit==2)7 else 1)).toInstant().toEpochMilli()
     return stamp(day(t).shift(n*(if(unit==4)12 else 1),anchor).toString(),clock(t))
 }
+private val secretPattern=Regex("رمز|تایید|تأیید|کد|otp|passcode|password|verification|security code|login code|یکبار مصرف",RegexOption.IGNORE_CASE)
+fun sensitiveSms(body:String)=secretPattern.containsMatchIn(body.replace('ي','ی').replace('ك','ک').replace("‌",""))
 fun withdrawal(text:String):Long? {
     val s=text.latin().replace(Regex("[,٬،]"),"").replace('ي','ی').replace('ك','ک')
-    if(Regex("رمز|تایید|تأیید|کد|OTP|واریز",RegexOption.IGNORE_CASE).containsMatchIn(s))return null
+    if(sensitiveSms(s) || "واریز" in s)return null
     val m=Regex("""(?m)(?:برداشت|خرید|کسر|^[ \t]*[-−])\s*(?:مبلغ)?\s*[:：-]?\s*(\d+)\s*(ریال|تومان)?""").find(s)?:return null
     return m.groupValues[1].toLongOrNull()?.takeIf { it in 1..Long.MAX_VALUE/10 }?.times(if(m.groupValues[2]=="تومان")10 else 1)
 }

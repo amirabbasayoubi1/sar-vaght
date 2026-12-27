@@ -11,11 +11,13 @@
  <uses-permission android:name="android.permission.READ_PHONE_STATE"/>
  <uses-permission android:name="android.permission.RECEIVE_SMS"/>
  <uses-permission android:name="android.permission.READ_SMS"/>
+ <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW"/>
  <application android:icon="@drawable/icon" android:dataExtractionRules="@xml/extraction" android:label="سر وقت" android:allowBackup="false" android:supportsRtl="true" android:theme="@android:style/Theme.Material.Light.NoActionBar">
   <activity android:name=".Main" android:exported="true">
    <intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter>
   </activity>
   <activity android:name=".Ring" android:directBootAware="true" android:exported="false" android:excludeFromRecents="true" android:launchMode="singleTask"/>
+  <activity android:name=".Popup" android:exported="false" android:excludeFromRecents="true" android:taskAffinity="" android:theme="@android:style/Theme.Translucent.NoTitleBar"/>
   <service android:name=".Sound" android:directBootAware="true" android:foregroundServiceType="mediaPlayback"/>
   <receiver android:name=".Events" android:directBootAware="true" android:exported="false">
    <intent-filter>

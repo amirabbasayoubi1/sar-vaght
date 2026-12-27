@@ -76,4 +76,24 @@ class ScreenTest {
         ui.onNodeWithText("خوراک").performClick()
         ui.onNodeWithText("برداشت بررسی‌نشده‌ای نیست.").assertExists()
     }
+    @Test fun manualSenderFlow(){
+        ui.onNodeWithText("مالی").performClick()
+        ui.onNodeWithText("پیامک بانک").performClick()
+        ui.onNodeWithText("افزودن").performClick()
+        ui.onNode(hasSetTextAction()).performTextInput("۱۲۳۴۵")
+        ui.onNodeWithText("ادامه").performClick()
+        ui.onNode(hasSetTextAction()).performTextInput("بانک نمونه")
+        ui.onNodeWithText("ذخیره").performClick()
+        ui.onNodeWithText("بانک نمونه").assertIsDisplayed()
+        ui.runOnIdle {
+            val db=Store(ui.activity)
+            org.junit.Assert.assertEquals("بانک نمونه",db.senderName("12345"))
+            org.junit.Assert.assertTrue(db.pending().isEmpty())
+        }
+        snapshot("senders")
+        ui.onNodeWithText("ویرایش").performClick()
+        ui.onNodeWithText("حذف سرشماره").performClick()
+        ui.onNodeWithText("تأیید").performClick()
+        ui.onNodeWithText("بانک نمونه").assertDoesNotExist()
+    }
 }

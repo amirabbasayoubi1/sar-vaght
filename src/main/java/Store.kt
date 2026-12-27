@@ -187,11 +187,28 @@ fun recipients(t:J)=t.s("to").split(",","،").map {it.trim()}.filter {it.isNotBl
 }
 fun render(t:J,name:String)=t.s("msg").replace("{نام}",name).replace("{عنوان}",t.s("title"))
     .replace("{تاریخ}",day(t.due).fa()).replace("{ساعت}",clock(t.due).fa())
+fun Store.senderName(address:String)=get("prefs").optJSONObject("names")?.optString(address).orEmpty().ifBlank {address}
+fun Store.saveSender(address:String,name:String){
+    val p=get("prefs")
+    val names=p.optJSONObject("names")?:J()
+    names.put(address,name.trim())
+    put("prefs",p.put("names",names).put("bank",(bankNames(p.s("bank"))+address).distinct().joinToString(",")))
+}
+fun Store.removeSender(address:String){
+    val p=get("prefs")
+    p.optJSONObject("names")?.remove(address)
+    put("prefs",p.put("bank",(bankNames(p.s("bank"))-address).joinToString(",")))
+}
 class Bank:BroadcastReceiver(){
     override fun onReceive(c:Context,i:Intent){
         if(i.action!=Telephony.Sms.Intents.SMS_RECEIVED_ACTION)return
         val parts=Telephony.Sms.Intents.getMessagesFromIntent(i)
         val first=parts.firstOrNull()?:return
-        Store(c).receive(first.originatingAddress?:"",parts.joinToString(""){it.messageBody.orEmpty()},first.timestampMillis)
+        val sender=first.originatingAddress?:""
+        val store=Store(c)
+        if(sender !in bankNames(store.get("prefs").s("bank")))return
+        val body=parts.joinToString(""){it.messageBody.orEmpty()}
+        store.receive(sender,body,first.timestampMillis)
+        c.announce(store.senderName(sender),sender,body,first.timestampMillis)
     }
 }

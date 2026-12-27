@@ -1,6 +1,6 @@
 package ir.sarvaght
 import android.app.*
-import kotlinx.coroutines.launch
+import androidx.compose.ui.Alignment
 import android.content.*
 import android.os.*
 import android.net.Uri
@@ -124,7 +124,7 @@ fun Store.categorize(v:J,cat:String)=put(v.id,v.put("used",true).put("cat",cat))
 @Composable fun Assign(db:Store,v:J,loans:List<J>,ask:(String,()->Unit)->Unit){
     var other by remember(v.id){mutableStateOf(false)}
     Text(v.optLong("amount").rials(),style=MaterialTheme.typography.headlineSmall)
-    Text("${v.s("sender")}، ${day(v.optLong("time"))} ساعت ${clock(v.optLong("time"))}".fa())
+    Text("${db.senderName(v.s("sender"))}، ${day(v.optLong("time"))} ساعت ${clock(v.optLong("time"))}".fa())
     val history=db.all("h:")
     loans.forEach {t->
         val manual=history.firstOrNull {it.s("task")==t.id && it.s("tx").isEmpty() &&
@@ -140,9 +140,16 @@ fun Store.categorize(v:J,cat:String)=put(v.id,v.put("used",true).put("cat",cat))
             }
         }
     }
-    categories.chunked(3).forEach {row->Strip {row.forEach {c->Btn(c){db.categorize(v,c)}}}}
+    categories.chunked(2).forEach {row->
+        Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)){
+            row.forEach {cat->
+                FilledTonalButton({db.categorize(v,cat)},Modifier.weight(1f).heightIn(min=48.dp),
+                    shape=RoundedCornerShape(14.dp),contentPadding=PaddingValues(6.dp)){Text(cat)}
+            }
+        }
+    }
     Strip {
-        if(loans.isNotEmpty())TextButton({other=!other}){Text("قسط دیگری است")}
+        if(loans.any {it.due>0})TextButton({other=!other}){Text(if(other)"بستن فهرست اقساط" else "انتخاب قسط")}
         TextButton({db.put(v.id,v.put("used",true))}){Text("حساب نکن")}
     }
 }
@@ -165,10 +172,18 @@ class Main:ComponentActivity(){
             var picked by remember {mutableStateOf("")}
             var confirm by remember {mutableStateOf<Pair<String,()->Unit>?>(null)}
             val ask:(String,()->Unit)->Unit={s,f->confirm=s to f}
-            BackHandler(edit!=null || tab!=0){if(edit!=null)edit=null else tab=0}
-            val tasks=db.tasks()
-            val loans=db.all("t:").filter {it.loan}.sortedBy {it.due}
-            val pending=db.pending()
+            BackHandler(edit!=null || tab!=0 || taskPage!=0){
+                when {
+                    edit!=null -> edit=null
+                    tab==2 && morePage!=0 -> morePage=0
+                    tab==1 && moneyPage!=0 -> moneyPage=0
+                    tab!=0 -> tab=0
+                    else -> taskPage=0
+                }
+            }
+            val tasks=remember(revision.intValue){db.tasks()}
+            val loans=remember(revision.intValue){db.all("t:").filter {it.loan}.sortedBy {it.due}}
+            val pending=remember(revision.intValue){db.pending()}
             Theme {
                 val current=edit
                 if(current!=null)Layout {Editor(db,current,{edit=null}){
@@ -242,8 +257,15 @@ class Main:ComponentActivity(){
                         }
                         if(tab==0){
                             val todayTasks=tasks.filter {it.due<now() || day(it.due)==day()}
-                            if(taskPage==0)Banner(day().pretty(),if(todayTasks.isEmpty())"امروز وقتت آزاده" else
-                                "${todayTasks.size} یادآور  •  ${todayTasks.count {it.due<now()}} عقب‌افتاده")
+                            if(taskPage==0){
+                                val late=todayTasks.count {it.due<now()}
+                                val next=tasks.firstOrNull {it.due>now()}
+                                Banner(day().pretty(),when {
+                                    todayTasks.isEmpty()->"امروز وقتت آزاده"
+                                    late==0->"${todayTasks.size} یادآور امروز"
+                                    else->"${late} عقب‌افتاده از ${todayTasks.size} مورد"
+                                },detail=next?.takeIf {day(it.due)==day()}?.let {"بعدی • ${clock(it.due)}  ${it.s("title")}"})
+                            }
                             if(db.all("m:").any {it.s("status")=="تأیید لازم"})Btn("پیامک در انتظار تأیید"){tab=2;morePage=2}
                             if(!allowed() && taskPage==0)Surface(
                                 onClick={tab=2;morePage=1},shape=RoundedCornerShape(16.dp),
@@ -256,6 +278,7 @@ class Main:ComponentActivity(){
                             db.all("miss:").forEach {m->Btn("زنگ از دست رفته: "+m.s("title")){db.remove(m.id)}}
                             if(db.all("q:").isNotEmpty())Btn("زنگ فعال",true){startActivity(Intent(this@Main,Ring::class.java))}
                             Chips(listOf("امروز","همه","تقویم","انجام‌شده"),taskPage){taskPage=it}
+                            if(taskPage==0)WeekStrip(day(),tasks){date=it;taskPage=2}
                             if(taskPage==3 && db.all("h:").isEmpty())EmptyState("هنوز کاری انجام نشده","کارهای انجام‌شده و پرداخت‌ها اینجا ثبت می‌شوند.")
                             if(taskPage==3){
                                 val history=db.all("h:")
@@ -304,13 +327,20 @@ class Main:ComponentActivity(){
                                 loans.forEach {card(it)}
                             }
                             if(moneyPage==2){
-                                BoxCard {BankPicker(db)}
+                                BankPicker(db)
+                                if(pending.isNotEmpty())Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
+                                    Text("${pending.size} برداشت در انتظار".fa(),Modifier.weight(1f),fontWeight=FontWeight.Bold)
+                                    if(pending.size>1)TextButton({ask("${pending.size} برداشت بدون ثبت هزینه کنار گذاشته شود؟"){
+                                    db.atomic {pending.forEach {db.put(it.id,it.put("used",true))}}
+                                }}){Text("رد همه",color=MaterialTheme.colorScheme.error)}
+                                }
                                 if(pending.isEmpty())Text("برداشت بررسی‌نشده‌ای نیست.")
                                 pending.forEach {v->BoxCard {
                                     Row(Modifier.fillMaxWidth(),verticalAlignment=androidx.compose.ui.Alignment.CenterVertically){
                                         Column(Modifier.weight(1f)){
                                             Text(v.optLong("amount").rials(),style=MaterialTheme.typography.titleMedium,fontWeight=FontWeight.Bold)
-                                            Text("${v.s("sender")}، ${day(v.optLong("time"))}".fa(),style=MaterialTheme.typography.bodySmall)
+                                            Text(db.senderName(v.s("sender")),style=MaterialTheme.typography.bodyMedium)
+                                            Text("${day(v.optLong("time"))} • ${clock(v.optLong("time"))}".fa(),style=MaterialTheme.typography.bodySmall)
                                         }
                                         Btn("دسته‌بندی"){askLater=true;picked=v.id}
                                     }
@@ -479,7 +509,6 @@ fun draftFor(t:J,due:Long)=J(t.toString()).put("due",due)
 @Composable fun SettingsPanel(db:Store,page:Int){
     val c=db.c
     revision.intValue
-    val scope=rememberCoroutineScope()
     val p=db.get("prefs")
     val pkg=Uri.parse("package:"+c.packageName)
     fun open(a:String,uri:Uri?=pkg){runCatching {c.startActivity(Intent(a,uri))}.onFailure {c.note("از تنظیمات گوشی اقدام کنید")}}
@@ -516,18 +545,6 @@ fun draftFor(t:J,due:Long)=J(t.toString()).put("due",due)
     Sim(sim){sim=it}
     Btn("ارسال پیامک آزمایشی به خودم"){
         if(number.latin().matches(Regex("[+]?[0-9]{5,15}")))db.send(J().put("id","test").put("due",now()).put("sim",sim).put("to",number.latin()).put("msg","آزمایش سر وقت"))
-    }
-    }
-    Fold("پیامک بانک",true){
-    BankPicker(db)
-    Text("فقط برداشت‌های جدید از فرستنده‌های زیر بررسی می‌شوند. مبلغ بدون واحد به ریال است.")
-    Field("افزودن دستی سرشماره، با ویرگول",p.s("bank")){db.put("prefs",p.put("bank",it))}
-    Btn("بررسی پیامک‌های ۳۰ روز اخیر بانک‌های انتخابی"){
-        scope.launch {
-            try { c.note("${db.readInbox()} برداشت جدید".fa()) }
-            catch(e:kotlinx.coroutines.CancellationException){ throw e }
-            catch(e:Exception){ c.note("فرستنده و مجوز خواندن را بررسی کنید") }
-        }
     }
     }
     val out=rememberLauncherForActivityResult(CreateDocument("application/json")){uri->if(uri!=null)runCatching {
