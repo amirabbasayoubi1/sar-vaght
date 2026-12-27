@@ -7,11 +7,11 @@ android {
  namespace 'ir.sarvaght'
  compileSdk 36
  defaultConfig {
-  applicationId 'ir.sarvaght'
+  applicationId = project.hasProperty('parallelApp') ? 'ir.sarvaght.parallel' : 'ir.sarvaght'
   minSdk 28
   targetSdk 36
-  versionCode 4
-  versionName '0.4.0'
+  versionCode 5
+  versionName '0.5.0'
  }
  testOptions { unitTests.includeAndroidResources = true }
  buildFeatures { compose true }

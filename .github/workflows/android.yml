@@ -21,13 +21,23 @@ jobs:
         run: bash gradlew testDebugUnitTest
       - name: Android lint
         run: bash gradlew lintDebug
-      - name: Build and verify debug APK
+      - name: Build and verify both debug APKs
         run: |
-          bash gradlew assembleDebug
-          apk=$(find build/outputs/apk/debug -name '*.apk' -print -quit)
-          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose "$apk"
-          permissions=$("$ANDROID_HOME/build-tools/35.0.0/aapt" dump permissions "$apk")
-          if grep -Fq 'android.permission.INTERNET' <<< "$permissions"; then exit 1; fi
+          tools="$ANDROID_HOME/build-tools/35.0.0"
+          build_apk() {
+            local id="$1" file="$2"
+            shift 2
+            bash gradlew assembleDebug "$@"
+            cp build/outputs/apk/debug/*.apk "$file"
+            "$tools/apksigner" verify --verbose --print-certs "$file"
+            "$tools/aapt" dump badging "$file" > metadata.txt
+            grep -F "package: name='$id'" metadata.txt
+            grep -F "sdkVersion:'28'" metadata.txt
+            if grep -Fq 'android.permission.INTERNET' metadata.txt; then exit 1; fi
+            sha256sum "$file"
+          }
+          build_apk ir.sarvaght SarVaght.apk
+          build_apk ir.sarvaght.parallel SarVaght-Parallel.apk -PparallelApp
       - name: Summarize test cases
         if: always()
         run: |
@@ -47,5 +57,10 @@ jobs:
       - uses: actions/upload-artifact@v6
         with:
           name: sar-vaght-debug
-          path: build/outputs/apk/debug/*.apk
+          path: SarVaght.apk
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v6
+        with:
+          name: SarVaght-Parallel
+          path: SarVaght-Parallel.apk
           if-no-files-found: error

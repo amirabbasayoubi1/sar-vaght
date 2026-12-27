@@ -20,6 +20,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.*
 import androidx.compose.ui.text.font.*
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.*
 import org.json.JSONObject as J
 import org.json.JSONArray
@@ -119,6 +120,24 @@ class Ring:ComponentActivity(){
 }
 val categories=listOf("تفریح","خوراک","رفت‌وآمد","خرید","قبض","درمان","سایر")
 var askLater by mutableStateOf(false)
+@Composable fun Pick(label:String,value:String,items:List<String>,modifier:Modifier,choose:(String)->Unit){
+    var open by remember {mutableStateOf(false)}
+    Box(modifier){
+        OutlinedButton({open=true},Modifier.fillMaxWidth().heightIn(min=52.dp),shape=RoundedCornerShape(14.dp),
+            contentPadding=PaddingValues(horizontal=12.dp)){
+            Column(Modifier.weight(1f).padding(vertical=6.dp)){
+                Text(label,style=MaterialTheme.typography.labelMedium,color=MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(value.ifBlank {"بدون"}.fa(),maxLines=1,overflow=TextOverflow.Ellipsis,fontWeight=FontWeight.Bold)
+            }
+            Glyph(if(open)5 else 4)
+        }
+        DropdownMenu(open,{open=false}){
+            (listOf("")+items).forEach {item->
+                DropdownMenuItem(text={Text(item.ifEmpty {"بدون"},fontWeight=if(value==item)FontWeight.Bold else FontWeight.Normal)},onClick={choose(item);open=false})
+            }
+        }
+    }
+}
 fun Store.pending()=all("b:").filter {!it.optBoolean("used")}
 fun Store.categorize(v:J,cat:String)=put(v.id,v.put("used",true).put("cat",cat))
 @Composable fun Assign(db:Store,v:J,loans:List<J>,ask:(String,()->Unit)->Unit){
@@ -164,6 +183,7 @@ class Main:ComponentActivity(){
             var search by remember {mutableStateOf("")}
             var tab by remember {mutableIntStateOf(0)}
             var taskPage by remember {mutableIntStateOf(0)}
+            var kind by remember {mutableIntStateOf(0)}
             var moneyPage by remember {mutableIntStateOf(0)}
             var morePage by remember {mutableIntStateOf(0)}
             var edit by remember {mutableStateOf<J?>(null)}
@@ -187,6 +207,7 @@ class Main:ComponentActivity(){
             Theme {
                 val current=edit
                 if(current!=null)Layout {Editor(db,current,{edit=null}){
+                    if(tab==0)kind=if(current.optBoolean("loanForm") || current.loan)1 else 0
                     edit=null
                     if(tab==1)moneyPage=1
                     else {
@@ -208,14 +229,16 @@ class Main:ComponentActivity(){
                                 verticalAlignment=androidx.compose.ui.Alignment.CenterVertically){
                                 Text(listOf("سر وقت","دخل و خرج","بیشتر")[tab],Modifier.weight(1f),
                                     fontSize=24.sp,fontWeight=FontWeight.Bold)
+                                val newLoan=tab==1 || (kind==1 && taskPage<3)
                                 if(tab!=2)Button(
                                     onClick={
-                                        edit=if(tab==1)J().put("loanForm",true) else J().apply {
-                                            if(taskPage==2)put("selected",date.toString())
+                                        edit=J().apply {
+                                            if(newLoan)put("loanForm",true)
+                                            if(tab==0 && taskPage==2)put("selected",date.toString())
                                         }
                                     },colors=ButtonDefaults.buttonColors(orange,navy),
                                     shape=RoundedCornerShape(15.dp),contentPadding=PaddingValues(horizontal=14.dp,vertical=10.dp)){
-                                    Glyph(3);Spacer(Modifier.width(5.dp));Text(if(tab==0)"کار جدید" else "قسط جدید")
+                                    Glyph(3);Spacer(Modifier.width(5.dp));Text(if(newLoan)"قسط جدید" else "کار جدید")
                                 }
                             }
                         }
@@ -226,6 +249,7 @@ class Main:ComponentActivity(){
                             val total=t.optInt("total");val paid=t.optInt("paid")
                             val expanded=open==t.id
                             TaskHeader(t.s("title"),t.due,expanded){open=if(expanded)"" else t.id}
+                            TaskTags(t.s("priority"),t.s("category"))
                             if(t.loan){
                                 LinearProgressIndicator(progress={paid.toFloat()/total},modifier=Modifier.fillMaxWidth(),color=orange)
                                 Text("${total-paid} قسط مانده از $total، هر قسط ${t.optLong("amount").rials()}".fa())
@@ -235,8 +259,6 @@ class Main:ComponentActivity(){
                             }
                             if(expanded){
                                 if(t.s("desc").isNotBlank())Text(t.s("desc"))
-                                if(t.s("priority").isNotBlank())Text("اولویت "+t.s("priority").fa())
-                                if(t.s("category").isNotBlank())Text("دسته: ${t.s("category")}")
                                 if(t.optBoolean("paused") && t.s("msg").isNotEmpty())Text("ارسال خودکار متوقف است")
                                 if(t.loan){
                                     Text("مانده ${((total-paid)*t.optLong("amount")).rials()}".fa())
@@ -262,7 +284,7 @@ class Main:ComponentActivity(){
                                 val next=tasks.firstOrNull {it.due>now()}
                                 Banner(day().pretty(),when {
                                     todayTasks.isEmpty()->"امروز وقتت آزاده"
-                                    late==0->"${todayTasks.size} یادآور امروز"
+                                    late==0->"${todayTasks.count {!it.loan}} کار  •  ${todayTasks.count {it.loan}} قسط"
                                     else->"${late} عقب‌افتاده از ${todayTasks.size} مورد"
                                 },detail=next?.takeIf {day(it.due)==day()}?.let {"بعدی • ${clock(it.due)}  ${it.s("title")}"})
                             }
@@ -292,13 +314,30 @@ class Main:ComponentActivity(){
                             else {
                                 if(taskPage==1)Field("جست‌وجوی عنوان یا دسته",search){search=it}
                                 if(taskPage==2)Calendar(date,tasks){date=it}
-                                val list=when(taskPage){
-                                    0->todayTasks
-                                    1->tasks.filter {(it.s("title")+" "+it.s("category")).contains(search.trim(),true)}
-                                    else->tasks.filter {day(it.due)==date}
+                                val found=when(taskPage){
+                                    0->todayTasks.byPriority()
+                                    1->tasks.matching(search)
+                                    else->tasks.filter {day(it.due)==date}.byPriority()
                                 }
-                                if(list.isEmpty())EmptyState(if(taskPage==1 && search.isNotEmpty())"نتیجه‌ای پیدا نشد" else "یادآوری ثبت نشده",
-                                    if(taskPage==0 && tasks.isNotEmpty())"یادآور بعدی • "+tasks.first().label() else "برای ثبت یادآور، «کار جدید» را بزن.")
+                                val (installments,work)=found.partition {it.loan}
+                                Chips(listOf("تسک‌ها (${work.size})","قسط‌ها (${installments.size})"),kind){kind=it}
+                                val list=if(kind==1)installments else work
+                                if(list.isEmpty()){
+                                    val searching=taskPage==1 && search.isNotBlank()
+                                    when {
+                                        found.isNotEmpty()->{
+                                            val other=if(kind==1)"تسک‌ها" else "قسط‌ها"
+                                            EmptyState(if(kind==1)"قسطی اینجا نیست" else "کاری اینجا نیست",
+                                                "در بخش $other، ${found.size} مورد وجود دارد.".fa())
+                                            TextButton({kind=1-kind},Modifier.align(Alignment.CenterHorizontally)){
+                                                Text("نمایش $other")
+                                            }
+                                        }
+                                        searching->EmptyState("نتیجه‌ای پیدا نشد","عنوان یا دستهٔ دیگری را جست‌وجو کن.")
+                                        kind==1->EmptyState("قسطی اینجا نیست","برای ثبت قسط، «قسط جدید» را بزن.")
+                                        else->EmptyState("کاری اینجا نیست","برای ثبت کار، «کار جدید» را بزن.")
+                                    }
+                                }
                                 list.forEach {card(it)}
                             }
                         }
@@ -403,6 +442,10 @@ class Main:ComponentActivity(){
         TextButton(back){Text("بستن")}
     }
     field("title","عنوان")
+    Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)){
+        Pick("دسته",t.s("category"),taskCategories,Modifier.weight(1f)){set("category",it)}
+        Pick("اولویت",t.s("priority"),priorities,Modifier.weight(1f)){set("priority",it)}
+    }
     if(loanForm){
         Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){
             Box(Modifier.weight(1f)){field("total","تعداد کل قسط‌ها")}
@@ -440,7 +483,7 @@ class Main:ComponentActivity(){
             if(t.optInt("unit")>0)field("step","فاصلهٔ تکرار")
         }
         field("before","یادآوری زودتر، دقیقه (۱۰،۳۰)")
-        field("desc","توضیح");field("category","دسته");field("priority","اولویت")
+        field("desc","توضیح")
     }
     Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween,verticalAlignment=androidx.compose.ui.Alignment.CenterVertically){
         Text("پیامک خودکار");Switch(sms,{sms=it})

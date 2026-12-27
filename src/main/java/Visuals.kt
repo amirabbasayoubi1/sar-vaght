@@ -197,3 +197,21 @@ fun Long.rials() = String.format(Locale.US,"%,d",this).replace(',', '٬').fa()+"
         }
     }
 }
+
+@Composable fun TaskTags(priority:String, category:String){
+    if(priority.isBlank() && category.isBlank())return
+    val colors=MaterialTheme.colorScheme
+    val urgent=priority=="بالا"
+    Row(horizontalArrangement=Arrangement.spacedBy(8.dp),verticalAlignment=Alignment.CenterVertically){
+        if(priority.isNotBlank())Surface(
+            shape=RoundedCornerShape(10.dp),
+            color=if(urgent)colors.errorContainer else colors.secondaryContainer,
+            contentColor=if(urgent)colors.onErrorContainer else colors.onSecondaryContainer
+        ){
+            Text("اولویت $priority".fa(),Modifier.padding(horizontal=10.dp,vertical=4.dp),
+                style=MaterialTheme.typography.labelLarge)
+        }
+        if(category.isNotBlank())Text(category.fa(),color=colors.onSurfaceVariant,
+            style=MaterialTheme.typography.labelLarge)
+    }
+}

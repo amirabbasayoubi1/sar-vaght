@@ -33,6 +33,36 @@ class ScreenTest {
         }
     }
 
+    @Test fun tagsAndInstallmentSearch(){
+        ui.onNodeWithText("کار جدید").performClick()
+        ui.onAllNodes(hasSetTextAction()).onFirst().performTextInput("تماس با تیم")
+        ui.onNodeWithText("دسته").performClick()
+        ui.onNodeWithText("کاری").performClick()
+        ui.onNodeWithText("اولویت").performClick()
+        ui.onNodeWithText("بالا").performClick()
+        ui.onNodeWithText("ذخیره").performScrollTo().performClick()
+        ui.onNodeWithText("اولویت بالا").assertIsDisplayed()
+        ui.onNodeWithText("کاری").assertIsDisplayed()
+        snapshot("priority")
+        ui.onNodeWithText("قسط‌ها (۰)").performClick()
+        ui.onNodeWithText("تماس با تیم").assertDoesNotExist()
+        ui.onNodeWithText("قسط جدید").performClick()
+        ui.onAllNodes(hasSetTextAction())[0].performTextInput("وام ۲")
+        ui.onAllNodes(hasSetTextAction())[1].performTextInput("۶")
+        ui.onAllNodes(hasSetTextAction())[2].performTextInput("۰")
+        ui.onAllNodes(hasSetTextAction())[3].performTextInput("۵۰۰۰۰۰")
+        ui.onNodeWithText("ذخیره").performScrollTo().performClick()
+        ui.onNodeWithText("وام ۲").assertIsDisplayed()
+        snapshot("loanList")
+        ui.onNodeWithText("تسک‌ها (۱)").performClick()
+        ui.onNode(hasSetTextAction()).performTextInput("وام 2")
+        ui.onNodeWithText("نتیجه‌ای پیدا نشد").assertDoesNotExist()
+        ui.onNodeWithText("نمایش قسط‌ها").performClick()
+        ui.onNodeWithText("وام ۲").assertIsDisplayed()
+        ui.onNode(hasSetTextAction()).performTextReplacement("آزمایشی")
+        ui.onNodeWithText("نتیجه‌ای پیدا نشد").assertIsDisplayed()
+    }
+
     @Test fun navigateAndCreate() {
         snapshot("home")
         ui.onNodeWithText("کار جدید").performClick()
