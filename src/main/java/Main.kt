@@ -1,5 +1,6 @@
 package ir.sarvaght
 import android.app.*
+import kotlinx.coroutines.launch
 import android.content.*
 import android.os.*
 import android.net.Uri
@@ -57,8 +58,26 @@ fun Context.note(s:String)=Toast.makeText(this,s,Toast.LENGTH_LONG).show()
     if(accent)Button(click,colors=ButtonDefaults.buttonColors(orange,navy)){Text(s.fa())}
     else FilledTonalButton(click){Text(s.fa())}
 }
-@Composable fun Chips(items:List<String>,selected:Int,choose:(Int)->Unit)=Strip {
-    items.forEachIndexed {i,v->FilterChip(selected==i,{choose(i)},{Text(v.fa())})}
+@Composable fun Chips(items:List<String>,selected:Int,choose:(Int)->Unit)=Surface(
+    shape=RoundedCornerShape(16.dp),color=MaterialTheme.colorScheme.secondaryContainer){
+    Row(Modifier.fillMaxWidth().padding(4.dp)){
+        items.forEachIndexed {i,v->
+            Surface(onClick={choose(i)},modifier=Modifier.weight(1f),shape=RoundedCornerShape(12.dp),
+                color=if(selected==i)MaterialTheme.colorScheme.surface else Color.Transparent){
+                Text(v.fa(),Modifier.padding(vertical=10.dp),textAlign=androidx.compose.ui.text.style.TextAlign.Center,
+                    style=MaterialTheme.typography.labelLarge,
+                    fontWeight=if(selected==i)FontWeight.Bold else FontWeight.Normal)
+            }
+        }
+    }
+}
+@Composable fun Fold(title:String,initially:Boolean=false,content:@Composable ColumnScope.()->Unit)=BoxCard {
+    var open by remember {mutableStateOf(initially)}
+    Row(Modifier.fillMaxWidth().clickable {open=!open}.padding(vertical=6.dp),verticalAlignment=androidx.compose.ui.Alignment.CenterVertically){
+        Text(title,Modifier.weight(1f),style=MaterialTheme.typography.titleMedium,fontWeight=FontWeight.Bold)
+        Glyph(if(open)5 else 4)
+    }
+    if(open)content()
 }
 @Composable fun Strip(content:@Composable RowScope.()->Unit)=Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(7.dp),content=content)
 @Composable fun BoxCard(content:@Composable ColumnScope.()->Unit){
@@ -143,6 +162,7 @@ class Main:ComponentActivity(){
             var edit by remember {mutableStateOf<J?>(null)}
             var open by remember {mutableStateOf("")}
             var date by remember {mutableStateOf(day())}
+            var picked by remember {mutableStateOf("")}
             var confirm by remember {mutableStateOf<Pair<String,()->Unit>?>(null)}
             val ask:(String,()->Unit)->Unit={s,f->confirm=s to f}
             BackHandler(edit!=null || tab!=0){if(edit!=null)edit=null else tab=0}
@@ -284,13 +304,21 @@ class Main:ComponentActivity(){
                                 loans.forEach {card(it)}
                             }
                             if(moneyPage==2){
-                                if(db.get("prefs").s("bank").isBlank())Btn("تنظیم فرستندهٔ پیامک بانک",true){tab=2;morePage=0}
+                                BoxCard {BankPicker(db)}
                                 if(pending.isEmpty())Text("برداشت بررسی‌نشده‌ای نیست.")
-                                pending.forEach {v->BoxCard {Assign(db,v,loans,ask)}}
+                                pending.forEach {v->BoxCard {
+                                    Row(Modifier.fillMaxWidth(),verticalAlignment=androidx.compose.ui.Alignment.CenterVertically){
+                                        Column(Modifier.weight(1f)){
+                                            Text(v.optLong("amount").rials(),style=MaterialTheme.typography.titleMedium,fontWeight=FontWeight.Bold)
+                                            Text("${v.s("sender")}، ${day(v.optLong("time"))}".fa(),style=MaterialTheme.typography.bodySmall)
+                                        }
+                                        Btn("دسته‌بندی"){askLater=true;picked=v.id}
+                                    }
+                                }}
                             }
                         }
                         if(tab==2){
-                            Chips(listOf("تنظیمات","سلامت آلارم","پیامک‌های ارسالی"),morePage){morePage=it}
+                            Chips(listOf("تنظیمات","سلامت آلارم","ارسالی‌ها"),morePage){morePage=it}
                             if(morePage<2)SettingsPanel(db,if(morePage==1)7 else 6)
                             else db.all("m:").forEach {r->BoxCard {
                                 Text((r.s("number")+"، "+r.s("status")).fa());Text(r.s("body"))
@@ -304,11 +332,12 @@ class Main:ComponentActivity(){
                         }
                     }}
                 }
-                val v=pending.firstOrNull()
-                if(v!=null && !askLater && edit==null)AlertDialog(onDismissRequest={askLater=true},
+                LaunchedEffect(pending.size,picked){if(picked.isNotEmpty() && pending.none {it.id==picked})picked=""}
+                val v=pending.firstOrNull {it.id==picked} ?: if(askLater || tab!=0)null else pending.firstOrNull()
+                if(v!=null && edit==null)AlertDialog(onDismissRequest={askLater=true;picked=""},
                     title={Text("این پول بابت چی بود؟")},
                     text={Column(Modifier.verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(8.dp)){Assign(db,v,loans,ask)}},
-                    confirmButton={TextButton({askLater=true}){Text("بعداً")}})
+                    confirmButton={TextButton({askLater=true;picked=""}){Text("بعداً")}})
                 confirm?.let {Ask(it.first,{confirm=null},it.second)}
             }
         }
@@ -449,6 +478,8 @@ fun draftFor(t:J,due:Long)=J(t.toString()).put("due",due)
 }
 @Composable fun SettingsPanel(db:Store,page:Int){
     val c=db.c
+    revision.intValue
+    val scope=rememberCoroutineScope()
     val p=db.get("prefs")
     val pkg=Uri.parse("package:"+c.packageName)
     fun open(a:String,uri:Uri?=pkg){runCatching {c.startActivity(Intent(a,uri))}.onFailure {c.note("از تنظیمات گوشی اقدام کنید")}}
@@ -470,16 +501,14 @@ fun draftFor(t:J,due:Long)=J(t.toString()).put("due",due)
         c.contentResolver.takePersistableUriPermission(uri,Intent.FLAG_GRANT_READ_URI_PERMISSION)
         db.put("prefs",p.put("tone",uri.toString()))
     }.onFailure {c.note("دسترسی به صدا ممکن نیست")}}
-    BoxCard {
-    Title("نمایش و صدا")
+    Fold("نمایش و صدا"){
     Strip {
         Btn("تاریک",p.optBoolean("dark",isSystemInDarkTheme())){db.put("prefs",p.put("dark",!p.optBoolean("dark",(c.resources.configuration.uiMode and 48)==32)))}
         Btn("نمای ساده",p.optBoolean("big")){db.put("prefs",p.put("big",!p.optBoolean("big")))}
         Btn("صدای زنگ"){tone.launch(arrayOf("audio/*"))}
     }
     }
-    BoxCard {
-    Title("سیم‌کارت و پیامک")
+    Fold("ارسال پیامک"){
     Btn("مجوز تلفن و ارسال پیامک"){grant.launch(arrayOf("android.permission.READ_PHONE_STATE","android.permission.SEND_SMS"))}
     var number by remember {mutableStateOf("")}
     var sim by remember {mutableIntStateOf(-1)}
@@ -489,17 +518,18 @@ fun draftFor(t:J,due:Long)=J(t.toString()).put("due",due)
         if(number.latin().matches(Regex("[+]?[0-9]{5,15}")))db.send(J().put("id","test").put("due",now()).put("sim",sim).put("to",number.latin()).put("msg","آزمایش سر وقت"))
     }
     }
-    BoxCard {
-    Title("بانک‌ها")
+    Fold("پیامک بانک",true){
+    BankPicker(db)
     Text("فقط برداشت‌های جدید از فرستنده‌های زیر بررسی می‌شوند. مبلغ بدون واحد به ریال است.")
-    Field("نام یا شمارهٔ فرستنده، با ویرگول",p.s("bank")){db.put("prefs",p.put("bank",it))}
-    Btn("مجوز دریافت و خواندن پیامک بانک"){grant.launch(arrayOf("android.permission.RECEIVE_SMS","android.permission.READ_SMS"))}
+    Field("افزودن دستی سرشماره، با ویرگول",p.s("bank")){db.put("prefs",p.put("bank",it))}
     Btn("بررسی پیامک‌های ۳۰ روز اخیر بانک‌های انتخابی"){
-        runCatching {c.note("${db.readInbox()} برداشت جدید".fa())}.onFailure {c.note("فرستنده و مجوز خواندن را بررسی کنید")}
+        scope.launch {
+            try { c.note("${db.readInbox()} برداشت جدید".fa()) }
+            catch(e:kotlinx.coroutines.CancellationException){ throw e }
+            catch(e:Exception){ c.note("فرستنده و مجوز خواندن را بررسی کنید") }
+        }
     }
     }
-    Title("نسخهٔ پشتیبان")
-    Text("فایل شامل اطلاعات شخصی و پیامک‌های خروجی است. آن را در محل امن نگه دارید. بازیابی اطلاعات فعلی را جایگزین می‌کند و ارسال خودکار را تا ویرایش و ذخیرهٔ دوبارهٔ هر کار متوقف می‌کند.")
     val out=rememberLauncherForActivityResult(CreateDocument("application/json")){uri->if(uri!=null)runCatching {
         c.contentResolver.openOutputStream(uri)!!.bufferedWriter().use {it.write(JSONArray(db.all("")).toString())};c.note("ذخیره شد")
     }.onFailure {c.note("خطای ذخیره")}}
@@ -507,6 +537,9 @@ fun draftFor(t:J,due:Long)=J(t.toString()).put("due",due)
     val input=rememberLauncherForActivityResult(OpenDocument()){uri->if(uri!=null)runCatching {
         restore=c.contentResolver.openInputStream(uri)!!.bufferedReader().use {it.readText()}
     }.onFailure {c.note("خطای خواندن")}}
+    Fold("نسخهٔ پشتیبان"){
+    Text("فایل شامل اطلاعات شخصی و پیامک‌های خروجی است. آن را در محل امن نگه دارید. بازیابی اطلاعات فعلی را جایگزین می‌کند و ارسال خودکار را تا ویرایش و ذخیرهٔ دوبارهٔ هر کار متوقف می‌کند.")
     Strip {Btn("ذخیره"){out.launch("sar-vaght.json")};Btn("بازیابی"){input.launch(arrayOf("application/json"))}}
+    }
     restore?.let {data->Ask("اطلاعات فعلی جایگزین شود؟",{restore=null}){runCatching {db.restore(data);c.stopService(Intent(c,Sound::class.java));c.note("بازیابی شد")}.onFailure {c.note("فایل نامعتبر")}}}
 }

@@ -17,6 +17,9 @@ import java.io.File
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class ScreenTest {
     @get:Rule val ui = createAndroidComposeRule<Main>()
+    @org.junit.After fun clearTestData() {
+        ui.runOnIdle { Store(ui.activity).db.delete("records",null,null) }
+    }
 
     private fun snapshot(name:String) {
         ui.waitForIdle()
@@ -57,7 +60,20 @@ class ScreenTest {
         ui.onNodeWithText("۸ قسط مانده",substring=true).assertExists()
         snapshot("installment")
         ui.onNodeWithText("بیشتر").performClick()
+        ui.onNodeWithText("نمایش و صدا").performClick()
         ui.onNodeWithText("تاریک").performClick()
         snapshot("settings")
+        ui.runOnIdle {
+            val store=Store(ui.activity)
+            store.put("prefs",org.json.JSONObject().put("bank","TestBank"))
+            store.receive("TestBank","برداشت ۷۰۰ ریال",now())
+        }
+        ui.onNodeWithText("مالی").performClick()
+        ui.onNodeWithText("پیامک بانک",substring=true).performClick()
+        ui.onNodeWithText("دسته‌بندی").performScrollTo().assertIsDisplayed()
+        snapshot("bank")
+        ui.onNodeWithText("دسته‌بندی").performClick()
+        ui.onNodeWithText("خوراک").performClick()
+        ui.onNodeWithText("برداشت بررسی‌نشده‌ای نیست.").assertExists()
     }
 }

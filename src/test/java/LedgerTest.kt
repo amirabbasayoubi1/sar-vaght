@@ -11,6 +11,9 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk=[34])
 class LedgerTest {
+    @org.junit.After fun clearTestData() {
+        Store(RuntimeEnvironment.getApplication()).db.delete("records",null,null)
+    }
     private val store = Store(RuntimeEnvironment.getApplication())
     @Test fun withdrawalRequiresConfirmationAndUndoRestoresIt() {
         val time = now()

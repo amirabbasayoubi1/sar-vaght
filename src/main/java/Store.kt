@@ -1,5 +1,6 @@
 package ir.sarvaght
 import android.content.*
+import kotlinx.coroutines.*
 import android.database.sqlite.SQLiteDatabase
 import android.telephony.*
 import android.provider.Telephony
@@ -77,27 +78,54 @@ class Store(val c:Context){
         put(r.id,r.put("retry",1).put("approved",now()).put("status","در صف"))
         schedule()
     }
-    fun readInbox():Int {
-        val senders=get("prefs").s("bank").split(",","،").map {it.trim()}.filter {it.isNotEmpty()}
+    private data class Debit(val sender:String,val time:Long,val amount:Long)
+
+    suspend fun readInbox(senders:List<String> = bankNames(get("prefs").s("bank"))):Int {
         require(senders.isNotEmpty())
-        val before=all("b:").size
-        val fields=arrayOf("address","body","date","date_sent")
+        val records=withContext(Dispatchers.IO) {
+            val fields=arrayOf("address","body","date","date_sent")
+            val cutoff=(now()-30L*86400000).toString()
+            val entries=mutableListOf<Debit>()
+            for(sender in senders){
+                val cursor=c.contentResolver.query(Telephony.Sms.Inbox.CONTENT_URI,fields,
+                    "address=? AND date>=?", arrayOf(sender,cutoff),"date DESC") ?: error("Inbox unavailable")
+                cursor.use { rows->
+                    while(rows.moveToNext()){
+                        ensureActive()
+                        if(rows.getString(0)!=sender)continue
+                        val amount=withdrawal(rows.getString(1).orEmpty())?:continue
+                        entries.add(Debit(sender,rows.getLong(3).takeIf {it>0}?:rows.getLong(2),amount))
+                    }
+                }
+            }
+            entries
+        }
+        return insertDebits(records)
+    }
+
+    fun receive(sender:String,body:String,time:Long){
+        if(sender !in bankNames(get("prefs").s("bank")))return
+        insertDebits(listOf(Debit(sender,time,withdrawal(body)?:return)))
+    }
+
+    private fun insertDebits(records:List<Debit>):Int {
+        if(records.isEmpty())return 0
+        val allowed=bankNames(get("prefs").s("bank")).toSet()
+        var added=0
         atomic {
-            for(sender in senders) c.contentResolver.query(Telephony.Sms.Inbox.CONTENT_URI,fields,
-                "address=? AND date>=?", arrayOf(sender,(now()-30L*86400000).toString()),"date DESC")?.use {rows->
-                while(rows.moveToNext())receive(rows.getString(0),rows.getString(1).orEmpty(),
-                    rows.getLong(3).takeIf {it>0}?:rows.getLong(2))
+            val index=mutableMapOf<Pair<String,Long>,java.util.TreeSet<Long>>()
+            fun times(sender:String,amount:Long)=index.getOrPut(sender to amount){java.util.TreeSet()}
+            for(row in all("b:"))times(row.s("sender"),row.optLong("amount")).add(row.optLong("time"))
+            for((sender,time,amount) in records){
+                if(sender !in allowed || time<=0)continue
+                val seen=times(sender,amount)
+                if(seen.ceiling(time-4999)?.let {it-time<5000}==true)continue
+                put("b:$sender:$time:$amount",J().put("amount",amount).put("time",time).put("sender",sender))
+                seen.add(time)
+                added++
             }
         }
-        return all("b:").size-before
-    }
-    fun receive(sender:String,body:String,time:Long){
-        if(sender.isBlank() || sender !in get("prefs").s("bank").split(",","،").map {it.trim()})return
-        val amount=withdrawal(body)?:return
-        val k="b:$sender:$time:$amount"
-        if(all("b:").any {it.s("sender")==sender && it.optLong("amount")==amount &&
-            kotlin.math.abs(it.optLong("time")-time)<5000})return
-        if(get(k).length()==0)put(k,J().put("amount",amount).put("time",time).put("sender",sender))
+        return added
     }
     fun enqueue(t:J,late:Boolean=false){
         if(t.s("msg").isBlank())return
