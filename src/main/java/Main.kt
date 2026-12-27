@@ -26,30 +26,43 @@ import org.json.JSONArray
 val navy=Color(0xff1b2a4a)
 val orange=Color(0xffff8a3d)
 fun Context.note(s:String)=Toast.makeText(this,s,Toast.LENGTH_LONG).show()
-@Composable fun Layout(content:@Composable ColumnScope.()->Unit){
+@Composable fun Theme(content:@Composable ()->Unit){
+    revision.intValue
     val prefs=Store(LocalContext.current).get("prefs")
     val dark=prefs.optBoolean("dark",isSystemInDarkTheme())
-    val big=prefs.optBoolean("big")
     val density=LocalDensity.current
+    val f=FontFamily(Font(R.font.vazir))
+    val b=Typography()
+    val type=Typography(headlineSmall=b.headlineSmall.copy(fontFamily=f),titleLarge=b.titleLarge.copy(fontFamily=f),
+        titleMedium=b.titleMedium.copy(fontFamily=f),bodyLarge=b.bodyLarge.copy(fontFamily=f),bodyMedium=b.bodyMedium.copy(fontFamily=f),
+        bodySmall=b.bodySmall.copy(fontFamily=f),labelLarge=b.labelLarge.copy(fontFamily=f),labelMedium=b.labelMedium.copy(fontFamily=f))
     CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl,
-        LocalDensity provides Density(density.density,if(big)1.35f else density.fontScale)){
-        MaterialTheme(colorScheme=if(dark)darkColorScheme(primary=orange) else lightColorScheme(primary=navy,background=Color(0xfff4f6fa))){
-            Surface(Modifier.fillMaxSize()){
-                ProvideTextStyle(MaterialTheme.typography.bodyLarge.copy(fontFamily=FontFamily(Font(R.font.vazir)))){
-                    Column(Modifier.safeDrawingPadding().verticalScroll(rememberScrollState()).padding(16.dp),
-                        verticalArrangement=Arrangement.spacedBy(10.dp),content=content)
-                }
-            }
-        }
+        LocalDensity provides Density(density.density,if(prefs.optBoolean("big"))maxOf(1.35f,density.fontScale) else density.fontScale)){
+        MaterialTheme(colorScheme=if(dark)darkColorScheme(primary=orange,onPrimary=navy,
+            background=Color(0xff101827),surface=Color(0xff1b283e),secondaryContainer=Color(0xff2c405f),
+            onSecondaryContainer=Color.White,onSurfaceVariant=Color(0xffbdcce0))
+        else lightColorScheme(primary=navy,background=Color(0xfff4f6fa),surface=Color.White,
+            onSurface=navy,onBackground=navy,secondaryContainer=Color(0xffe7eef9),onSecondaryContainer=navy,
+            onSurfaceVariant=Color(0xff51627b)),typography=type,content=content)
+    }
+}
+@Composable fun Layout(content:@Composable ColumnScope.()->Unit)=Theme {
+    Surface(Modifier.fillMaxSize()){
+        Column(Modifier.safeDrawingPadding().verticalScroll(rememberScrollState()).padding(16.dp),
+            verticalArrangement=Arrangement.spacedBy(12.dp),content=content)
     }
 }
 @Composable fun Title(s:String)=Text(s.fa(),fontSize=23.sp,fontWeight=FontWeight.Bold)
 @Composable fun Btn(s:String,accent:Boolean=false,click:()->Unit){
-    Button(click,shape=RoundedCornerShape(14.dp),colors=if(accent)ButtonDefaults.buttonColors(orange,navy) else ButtonDefaults.buttonColors()){Text(s.fa())}
+    if(accent)Button(click,colors=ButtonDefaults.buttonColors(orange,navy)){Text(s.fa())}
+    else FilledTonalButton(click){Text(s.fa())}
+}
+@Composable fun Chips(items:List<String>,selected:Int,choose:(Int)->Unit)=Strip {
+    items.forEachIndexed {i,v->FilterChip(selected==i,{choose(i)},{Text(v.fa())})}
 }
 @Composable fun Strip(content:@Composable RowScope.()->Unit)=Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(7.dp),content=content)
 @Composable fun BoxCard(content:@Composable ColumnScope.()->Unit){
-    Surface(Modifier.fillMaxWidth(),shape=RoundedCornerShape(20.dp),tonalElevation=3.dp){
+    Surface(Modifier.fillMaxWidth(),shape=RoundedCornerShape(20.dp),shadowElevation=1.dp){
         Column(Modifier.padding(14.dp),verticalArrangement=Arrangement.spacedBy(7.dp),content=content)
     }
 }
@@ -85,149 +98,227 @@ class Ring:ComponentActivity(){
         }
     }
 }
+val categories=listOf("تفریح","خوراک","رفت‌وآمد","خرید","قبض","درمان","سایر")
+var askLater by mutableStateOf(false)
+fun Store.pending()=all("b:").filter {!it.optBoolean("used")}
+fun Store.categorize(v:J,cat:String)=put(v.id,v.put("used",true).put("cat",cat))
+@Composable fun Assign(db:Store,v:J,loans:List<J>,ask:(String,()->Unit)->Unit){
+    var other by remember(v.id){mutableStateOf(false)}
+    Text(v.optLong("amount").rials(),style=MaterialTheme.typography.headlineSmall)
+    Text("${v.s("sender")}، ${day(v.optLong("time"))} ساعت ${clock(v.optLong("time"))}".fa())
+    val history=db.all("h:")
+    loans.forEach {t->
+        val manual=history.firstOrNull {it.s("task")==t.id && it.s("tx").isEmpty() &&
+            kotlin.math.abs(it.optLong("time")-v.optLong("time"))<86400000 &&
+            it.optJSONObject("old")?.optLong("amount")==v.optLong("amount")}
+        val match=t.due>0 && t.optLong("amount")==v.optLong("amount") && kotlin.math.abs(t.due-v.optLong("time"))<=604800000
+        val recent=history.any {it.s("task")==t.id && kotlin.math.abs(it.optLong("time")-v.optLong("time"))<604800000}
+        if(manual!=null)Btn("✓ همان پرداخت ثبت‌شدهٔ ${t.s("title")}",true){
+            ask("اتصال پیامک بدون افزایش شمارنده؟"){db.atomic {db.put(manual.id,manual.put("tx",v.id));db.categorize(v,"قسط")}}
+        }else if(t.due>0 && (match||other))Btn("✓ قسط ${t.s("title")}",match){
+            ask((if(recent)"پرداختی نزدیک این تاریخ ثبت شده. فقط اگر پرداخت جداگانه است ادامه دهید. " else "")+"ثبت قسط ${t.optInt("paid")+1} برای ${t.s("title")}؟"){
+                db.complete(t,v.put("cat","قسط"))
+            }
+        }
+    }
+    categories.chunked(3).forEach {row->Strip {row.forEach {c->Btn(c){db.categorize(v,c)}}}}
+    Strip {
+        if(loans.isNotEmpty())TextButton({other=!other}){Text("قسط دیگری است")}
+        TextButton({db.put(v.id,v.put("used",true))}){Text("حساب نکن")}
+    }
+}
 class Main:ComponentActivity(){
     override fun onResume(){super.onResume();Store(this).schedule();revision.intValue++}
+    override fun onStop(){super.onStop();askLater=false}
     override fun onCreate(b:Bundle?){
         super.onCreate(b)
         val db=Store(this)
         setContent {
-            val rev=revision.intValue
-            var page by remember {mutableIntStateOf(0)}
-            var edit by remember {mutableStateOf(J())}
+            revision.intValue
             var search by remember {mutableStateOf("")}
+            var tab by remember {mutableIntStateOf(0)}
+            var taskPage by remember {mutableIntStateOf(0)}
+            var moneyPage by remember {mutableIntStateOf(0)}
+            var morePage by remember {mutableIntStateOf(0)}
+            var edit by remember {mutableStateOf<J?>(null)}
+            var open by remember {mutableStateOf("")}
             var date by remember {mutableStateOf(day())}
             var confirm by remember {mutableStateOf<Pair<String,()->Unit>?>(null)}
-            fun ask(s:String,f:()->Unit){confirm=s to f}
-            fun editor(t:J){edit=J(t.toString());page=8}
-            BackHandler(page!=0){page=0}
-            key(page){
-                Layout {
-                    if(page==8){Editor(db,edit){page=0};return@Layout}
-                    Surface(color=navy,shape=RoundedCornerShape(22.dp),modifier=Modifier.fillMaxWidth()){
-                        Column(Modifier.padding(18.dp)){
-                            Text("سر وقت",fontSize=28.sp,color=Color.White)
-                            Text("امروز   ${day()}".fa(),color=orange)
-                            Spacer(Modifier.height(8.dp))
-                            Btn("＋  افزودن کار یا قسط",true){editor(J())}
+            val ask:(String,()->Unit)->Unit={s,f->confirm=s to f}
+            BackHandler(edit!=null || tab!=0){if(edit!=null)edit=null else tab=0}
+            val tasks=db.tasks()
+            val loans=db.all("t:").filter {it.loan}.sortedBy {it.due}
+            val pending=db.pending()
+            Theme {
+                val current=edit
+                if(current!=null)Layout {Editor(db,current,{edit=null}){
+                    edit=null
+                    if(tab==1)moneyPage=1
+                    else {
+                        taskPage=1
+                        search=""
+                    }
+                }}
+                else Scaffold(
+                    bottomBar={NavigationBar(containerColor=MaterialTheme.colorScheme.surface,tonalElevation=0.dp) {
+                        listOf("کارها","مالی","بیشتر").forEachIndexed {i,name->
+                            NavigationBarItem(tab==i,{tab=i;open=""},{Glyph(i)},label={Text(name)},
+                                colors=NavigationBarItemDefaults.colors(indicatorColor=orange,selectedIconColor=navy))
+                        }
+                    }},
+                    topBar={
+                        Surface(color=MaterialTheme.colorScheme.background){
+                            Row(Modifier.fillMaxWidth().statusBarsPadding().padding(horizontal=16.dp,vertical=6.dp),
+                                horizontalArrangement=Arrangement.SpaceBetween,
+                                verticalAlignment=androidx.compose.ui.Alignment.CenterVertically){
+                                Text(listOf("سر وقت","دخل و خرج","بیشتر")[tab],Modifier.weight(1f),
+                                    fontSize=24.sp,fontWeight=FontWeight.Bold)
+                                if(tab!=2)Button(
+                                    onClick={
+                                        edit=if(tab==1)J().put("loanForm",true) else J().apply {
+                                            if(taskPage==2)put("selected",date.toString())
+                                        }
+                                    },colors=ButtonDefaults.buttonColors(orange,navy),
+                                    shape=RoundedCornerShape(15.dp),contentPadding=PaddingValues(horizontal=14.dp,vertical=10.dp)){
+                                    Glyph(3);Spacer(Modifier.width(5.dp));Text(if(tab==0)"کار جدید" else "قسط جدید")
+                                }
+                            }
                         }
                     }
-                    val tabs=listOf("امروز","تقویم","اقساط","تراکنش‌ها","تاریخچه","پیامک","تنظیمات","سلامت آلارم")
-                    tabs.chunked(4).forEachIndexed {row,items->Strip {items.forEachIndexed {i,s->Btn(s,page==row*4+i){page=row*4+i}}}}
-                    val tasks=remember(rev){db.tasks()}
-                    val loans=tasks.filter {it.loan}
-                    if(page==0){
-                        Btn("همهٔ کارها (${tasks.size})"){page=9}
-                        if(!allowed())Btn("مجوز آلارم دقیق لازم است"){page=7}
-                        db.all("miss:").forEach {m->Btn("زنگ از دست رفته • "+m.s("title")){db.remove(m.id)}}
-                        val n=db.all("b:").count {!it.optBoolean("used")}
-                        if(n>0)Btn("$n برداشت در انتظار بررسی",true){page=3}
-                        if(db.all("m:").any {it.s("status")=="تأیید لازم"})Btn("پیامک در انتظار تأیید"){page=5}
-                        if(db.all("q:").isNotEmpty())Btn("زنگ فعال"){startActivity(Intent(this@Main,Ring::class.java))}
-                    }
-                    if(page==1)Calendar(date,tasks){date=it}
-                    if(page<=2 || page==9){
-                        Field("جست‌وجو در همهٔ کارها و دسته‌ها",search){search=it}
-                        val list=when(page){
-                            9->tasks
-                            2->db.all("t:").filter {it.loan}.sortedBy {it.due}
-                            1->tasks.filter {day(it.due)==date}
-                            else->tasks.filter {search.isNotEmpty()||it.due<now()||day(it.due)==day()}
-                        }.filter { (it.s("title")+" "+it.s("category")).contains(search,true) }
-                        if(list.isEmpty())Text("موردی برای نمایش نیست")
-                        if(page==0 && search.isEmpty())tasks.firstOrNull {it.due>now()&&day(it.due)!=day()}?.let {Text("بعدی • "+it.label())}
-                        list.forEach {t->BoxCard {
+                ){pad->
+                    key(tab,taskPage,moneyPage,morePage){Column(Modifier.fillMaxSize().padding(pad).verticalScroll(rememberScrollState()).padding(horizontal=16.dp,vertical=8.dp),verticalArrangement=Arrangement.spacedBy(12.dp)){
+                        @Composable fun card(t:J)=BoxCard {
                             val total=t.optInt("total");val paid=t.optInt("paid")
-                            if(t.optBoolean("paused") && t.s("msg").isNotEmpty())Text("ارسال خودکار متوقف است")
-                            if(t.due in 1 until now())Text("عقب‌افتاده",color=MaterialTheme.colorScheme.error)
-                            Title(if(t.due==0L)t.s("title")+" • تسویه شد" else t.label())
-                            Text((t.s("category")+"  "+t.s("priority")+"  "+t.s("desc")).fa())
+                            val expanded=open==t.id
+                            TaskHeader(t.s("title"),t.due,expanded){open=if(expanded)"" else t.id}
                             if(t.loan){
-                                Text("$paid از $total پرداخت شده • ${total-paid} مانده".fa())
                                 LinearProgressIndicator(progress={paid.toFloat()/total},modifier=Modifier.fillMaxWidth(),color=orange)
-                                Text("مانده ${(total-paid)*t.optLong("amount")} ریال".fa())
-                                if(t.due>0)Text("آخرین سررسید ${day(t.due).shift(total-paid-1,t.optInt("anchor"))}".fa())
+                                Text("${total-paid} قسط مانده از $total، هر قسط ${t.optLong("amount").rials()}".fa())
                             }
-                            Strip {
-                                if(t.due>0){
-                                    Btn(if(t.loan)"ثبت پرداخت" else "انجام شد",true){
-                                        if(t.loan)ask("پرداخت قسط ${paid+1} تأیید شود؟"){db.complete(t)} else db.complete(t)
-                                    }
-                                    Btn("ویرایش"){editor(t)}
-                                    Btn("کپی"){editor(J(t.toString()).put("id",""))}
+                            if(t.due>0)Btn(if(t.loan)"ثبت پرداخت" else "✓ انجام شد"){
+                                if(t.loan)ask("پرداخت قسط ${paid+1} تأیید شود؟"){db.complete(t)} else db.complete(t)
+                            }
+                            if(expanded){
+                                if(t.s("desc").isNotBlank())Text(t.s("desc"))
+                                if(t.s("priority").isNotBlank())Text("اولویت "+t.s("priority").fa())
+                                if(t.s("category").isNotBlank())Text("دسته: ${t.s("category")}")
+                                if(t.optBoolean("paused") && t.s("msg").isNotEmpty())Text("ارسال خودکار متوقف است")
+                                if(t.loan){
+                                    Text("مانده ${((total-paid)*t.optLong("amount")).rials()}".fa())
+                                    if(t.due>0)Text("آخرین سررسید ${day(t.due).shift(total-paid-1,t.optInt("anchor"))}".fa())
                                 }
-                                if(t.loan && paid>0)Btn("برگشت"){ask("آخرین پرداخت برگردد؟"){db.undo(t)}}
-                                Btn("حذف"){ask("حذف ${t.s("title")}؟"){
-                                    db.remove(t.id);db.all("q:").filter {it.s("task")==t.id}.forEach {db.remove(it.id)}
-                                    db.schedule();if(db.all("q:").isEmpty())stopService(Intent(this@Main,Sound::class.java))
+                                Strip {
+                                    if(t.due>0){
+                                        Btn("ویرایش"){edit=J(t.toString())}
+                                        Btn("کپی"){edit=J(t.toString()).put("id","")}
+                                    }
+                                    if(t.loan && paid>0)Btn("برگشت"){ask("آخرین پرداخت برگردد؟"){db.undo(t)}}
+                                    Btn("حذف"){ask("حذف ${t.s("title")}؟"){
+                                        db.remove(t.id);db.all("q:").filter {it.s("task")==t.id}.forEach {db.remove(it.id)}
+                                        db.schedule();if(db.all("q:").isEmpty())stopService(Intent(this@Main,Sound::class.java))
+                                    }}
+                                }
+                            }
+                        }
+                        if(tab==0){
+                            val todayTasks=tasks.filter {it.due<now() || day(it.due)==day()}
+                            if(taskPage==0)Banner(day().pretty(),if(todayTasks.isEmpty())"امروز وقتت آزاده" else
+                                "${todayTasks.size} یادآور  •  ${todayTasks.count {it.due<now()}} عقب‌افتاده")
+                            if(db.all("m:").any {it.s("status")=="تأیید لازم"})Btn("پیامک در انتظار تأیید"){tab=2;morePage=2}
+                            if(!allowed() && taskPage==0)Surface(
+                                onClick={tab=2;morePage=1},shape=RoundedCornerShape(16.dp),
+                                color=Color(0xffffebd9),contentColor=navy){
+                                Row(Modifier.fillMaxWidth().padding(13.dp),verticalAlignment=androidx.compose.ui.Alignment.CenterVertically){
+                                    Text("زنگ دقیق غیرفعال است",Modifier.weight(1f),style=MaterialTheme.typography.bodyMedium)
+                                    Text("فعال‌سازی",fontWeight=FontWeight.Bold,style=MaterialTheme.typography.labelLarge)
+                                }
+                            }
+                            db.all("miss:").forEach {m->Btn("زنگ از دست رفته: "+m.s("title")){db.remove(m.id)}}
+                            if(db.all("q:").isNotEmpty())Btn("زنگ فعال",true){startActivity(Intent(this@Main,Ring::class.java))}
+                            Chips(listOf("امروز","همه","تقویم","انجام‌شده"),taskPage){taskPage=it}
+                            if(taskPage==3 && db.all("h:").isEmpty())EmptyState("هنوز کاری انجام نشده","کارهای انجام‌شده و پرداخت‌ها اینجا ثبت می‌شوند.")
+                            if(taskPage==3){
+                                val history=db.all("h:")
+                                val latest=history.distinctBy {it.s("task")}.map {it.id}.toSet()
+                                history.forEach {h->BoxCard {
+                                    Text("✓ "+h.s("title"))
+                                    if(h.id in latest && db.get(h.s("task")).length()>0)
+                                        Btn("برگشت"){ask("همین ثبت برگردد؟"){db.undo(db.get(h.s("task")))}}
                                 }}
                             }
-                        }}
-                    }
-                    if(page==3){
-                        Text("برداشت‌های بررسی‌نشده • ریال")
-                        db.all("b:").filter {!it.optBoolean("used")}.forEach {v->BoxCard {
-                            Title("${v.s("sender")} • ${v.s("amount")} ریال")
-                            Text("${day(v.optLong("time"))}  ${clock(v.optLong("time"))}".fa())
-                            loans.forEach {t->
-                                val manual=db.all("h:").firstOrNull {it.s("task")==t.id && it.s("tx").isEmpty() &&
-                                    kotlin.math.abs(it.optLong("time")-v.optLong("time"))<86400000 &&
-                                    it.optJSONObject("old")?.optLong("amount")==v.optLong("amount")}
-                                if(manual!=null){
-                                    Btn("اتصال به پرداخت ثبت‌شدهٔ "+t.s("title"),true){
-                                        ask("اتصال پیامک بدون افزایش شمارنده؟"){
-                                            db.atomic {db.put(manual.id,manual.put("tx",v.id));db.put(v.id,v.put("used",true))}
-                                        }
-                                    }
-                                    return@forEach
+                            else {
+                                if(taskPage==1)Field("جست‌وجوی عنوان یا دسته",search){search=it}
+                                if(taskPage==2)Calendar(date,tasks){date=it}
+                                val list=when(taskPage){
+                                    0->todayTasks
+                                    1->tasks.filter {(it.s("title")+" "+it.s("category")).contains(search.trim(),true)}
+                                    else->tasks.filter {day(it.due)==date}
                                 }
-                                val match=t.optLong("amount")==v.optLong("amount")&&kotlin.math.abs(t.due-v.optLong("time"))<=604800000
-                                val recent=db.all("h:").any {it.s("task")==t.id && kotlin.math.abs(it.optLong("time")-v.optLong("time"))<604800000}
-                                Btn((if(match)"برای قسط " else "انتخاب ")+t.s("title")+"؟",match){
-                                    ask((if(recent)"پرداختی نزدیک این تاریخ ثبت شده. فقط اگر پرداخت جداگانه است ادامه دهید. " else "")+"ثبت قسط ${t.optInt("paid")+1} برای ${t.s("title")}؟"){db.complete(t,v)}
-                                }
+                                if(list.isEmpty())EmptyState(if(taskPage==1 && search.isNotEmpty())"نتیجه‌ای پیدا نشد" else "یادآوری ثبت نشده",
+                                    if(taskPage==0 && tasks.isNotEmpty())"یادآور بعدی • "+tasks.first().label() else "برای ثبت یادآور، «کار جدید» را بزن.")
+                                list.forEach {card(it)}
                             }
-                            Btn("نه / قبلاً ثبت شده"){db.put(v.id,v.put("used",true))}
-                        }}
-                    }
-                    if(page==4)db.all("h:").forEach {h->BoxCard {Text("✓ "+h.s("title"));Btn("برگشت"){ask("آخرین ثبت همین کار برگردد؟"){db.undo(db.get(h.s("task")))}}}}
-                    if(page==5)db.all("m:").forEach {r->BoxCard {
-                        Text((r.s("number")+" • "+r.s("status")).fa());Text(r.s("body"))
-                        if(r.s("status")=="ناموفق" && r.optInt("retry")==0 && r.optInt("parts")<=1)
-                            Btn("یک بار تلاش مجدد"){ask("ارسال دوباره انجام شود؟"){db.retry(r)}}
-                        if(r.s("status")=="تأیید لازم")Strip {
-                            Btn("تأیید ارسال"){db.put(r.id,r.put("approved",now()).put("status","در صف"));db.schedule()}
-                            Btn("لغو"){db.put(r.id,r.put("status","لغو شد"))}
+                        }
+                        if(tab==1){
+                            Chips(listOf("خرج‌ها","قسط‌ها",if(pending.isEmpty())"پیامک بانک" else "پیامک بانک (${pending.size})"),moneyPage){moneyPage=it}
+                            if(moneyPage==0){
+                                val month=day()
+                                fun thisMonth(t:Long)=day(t).let {it.y==month.y && it.m==month.m}
+                                val spent=db.all("b:").filter {it.s("cat").isNotEmpty() && it.optBoolean("used") && thisMonth(it.optLong("time"))}
+                                    .map {it.s("cat") to it.optLong("amount")}
+                                val manual=db.all("h:").filter {it.s("tx").isEmpty() && thisMonth(it.optLong("time")) && (it.optJSONObject("old")?.optInt("total")?:0)>0}
+                                    .map {"قسط" to it.getJSONObject("old").optLong("amount")}
+                                val sums=(spent+manual).groupBy({it.first},{it.second}).mapValues {it.value.sum()}
+                                val all=sums.values.sum()
+                                Banner("هزینه‌های ${months[month.m-1]}","${pending.size} برداشت در انتظار بررسی",all.rials())
+                                sums.entries.sortedByDescending {it.value}.forEach {(cat,sum)->
+                                    Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween){Text(cat);Text(sum.rials())}
+                                    LinearProgressIndicator(progress={sum.toFloat()/all.coerceAtLeast(1)},modifier=Modifier.fillMaxWidth(),color=orange)
+                                }
+                                if(all==0L)EmptyState("هنوز هزینه‌ای ثبت نشده","در «پیامک بانک» برداشت‌هایت را دسته‌بندی کن.")
+                                if(pending.isNotEmpty())Btn("بررسی برداشت‌ها"){moneyPage=2}
+                            }
+                            if(moneyPage==1){
+                                if(loans.isEmpty())EmptyState("هنوز قسطی نداری","از «قسط جدید» برای ثبت اولین سررسید استفاده کن.")
+                                else Banner("ماندهٔ اقساط","${loans.count {it.due>0}} وام فعال",loans.sumOf {(it.optInt("total")-it.optInt("paid"))*it.optLong("amount")}.rials())
+                                loans.forEach {card(it)}
+                            }
+                            if(moneyPage==2){
+                                if(db.get("prefs").s("bank").isBlank())Btn("تنظیم فرستندهٔ پیامک بانک",true){tab=2;morePage=0}
+                                if(pending.isEmpty())Text("برداشت بررسی‌نشده‌ای نیست.")
+                                pending.forEach {v->BoxCard {Assign(db,v,loans,ask)}}
+                            }
+                        }
+                        if(tab==2){
+                            Chips(listOf("تنظیمات","سلامت آلارم","پیامک‌های ارسالی"),morePage){morePage=it}
+                            if(morePage<2)SettingsPanel(db,if(morePage==1)7 else 6)
+                            else db.all("m:").forEach {r->BoxCard {
+                                Text((r.s("number")+"، "+r.s("status")).fa());Text(r.s("body"))
+                                if(r.s("status")=="ناموفق" && r.optInt("retry")==0 && r.optInt("parts")<=1)
+                                    Btn("یک بار تلاش مجدد"){ask("ارسال دوباره انجام شود؟"){db.retry(r)}}
+                                if(r.s("status")=="تأیید لازم")Strip {
+                                    Btn("تأیید ارسال"){db.put(r.id,r.put("approved",now()).put("status","در صف"));db.schedule()}
+                                    Btn("لغو"){db.put(r.id,r.put("status","لغو شد"))}
+                                }
+                            }}
                         }
                     }}
-                    if(page in 6..7)SettingsPanel(db,page)
                 }
+                val v=pending.firstOrNull()
+                if(v!=null && !askLater && edit==null)AlertDialog(onDismissRequest={askLater=true},
+                    title={Text("این پول بابت چی بود؟")},
+                    text={Column(Modifier.verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(8.dp)){Assign(db,v,loans,ask)}},
+                    confirmButton={TextButton({askLater=true}){Text("بعداً")}})
+                confirm?.let {Ask(it.first,{confirm=null},it.second)}
             }
-            confirm?.let {Ask(it.first,{confirm=null},it.second)}
         }
     }
 }
-@Composable fun Calendar(d:Solar,tasks:List<J>,change:(Solar)->Unit){
-    val first=d.copy(d=1)
-    Strip {Btn("قبلی"){change(first.shift(-1))};Btn(d.toString(),true){change(day())};Btn("بعدی"){change(first.shift(1))}}
-    val start=(first.date().dayOfWeek.value+1)%7
-    Row {listOf("ش","ی","د","س","چ","پ","ج").forEach {Text(it,Modifier.weight(1f))}}
-    repeat(6){w->Row {
-        repeat(7){i->
-            val n=w*7+i-start+1
-            if(n !in 1..length(d.y,d.m))Spacer(Modifier.weight(1f))
-            else {
-                val date=d.copy(d=n)
-                Text(n.fa()+if(tasks.any {day(it.due)==date})"•" else "",Modifier.weight(1f)
-                    .background(if(date==d)orange else Color.Transparent).clickable {change(date)}.padding(vertical=9.dp))
-            }
-        }
-    }}
-}
-@Composable fun Editor(db:Store,source:J,back:()->Unit){
+@Composable fun Editor(db:Store,source:J,back:()->Unit,saved:()->Unit){
     val c=db.c
     var t by remember {mutableStateOf(J(source.toString()).apply {
         val initial=if(source.due>0)source.due else now()+3600000
-        put("date",day(initial).toString());put("clock",clock(initial))
+        put("date",source.optString("selected",day(initial).toString()));put("clock",clock(initial))
         if(!has("step"))put("step","1")
         if(!has("early"))put("early","10")
         if(!has("sim"))put("sim",-1)
@@ -245,18 +336,57 @@ class Main:ComponentActivity(){
             }}.onFailure {c.note("شماره را دستی وارد کنید")}
         }
     }
-    Title("مشخصات یادآور")
-    field("title","عنوان");field("desc","توضیح");field("category","دسته");field("priority","اولویت")
-    field("date","تاریخ شمسی • سال/ماه/روز");field("clock","ساعت • 09:30")
-    field("before","یادآوری زودتر، دقیقه • ۱۰،۳۰")
-    options("unit",listOf("یک بار","روزانه","هفتگی","ماهانه","سالانه"))
-    if(t.optInt("unit")>0)field("step","فاصلهٔ تکرار")
-    Title("قسط ماهانه")
-    field("total","تعداد کل • برای کار عادی خالی بگذارید")
-    if(t.s("total").isNotBlank()){
-        field("paid","تعداد قبلاً پرداخت‌شده");field("amount","مبلغ هر قسط به ریال")
+    val loanForm=t.optBoolean("loanForm") || source.loan
+    var more by remember {mutableStateOf(false)}
+    var sms by remember {mutableStateOf(source.s("msg").isNotBlank())}
+    Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween,verticalAlignment=androidx.compose.ui.Alignment.CenterVertically){
+        Title((if(source.id.isBlank())"ثبت " else "ویرایش ")+(if(loanForm)"قسط" else "یادآور"))
+        TextButton(back){Text("بستن")}
     }
-    Title("پیامک خودکار • اختیاری")
+    field("title","عنوان")
+    if(loanForm){
+        Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){
+            Box(Modifier.weight(1f)){field("total","تعداد کل قسط‌ها")}
+            Box(Modifier.weight(1f)){field("paid","پرداخت‌شده")}
+        }
+        field("amount","مبلغ هر قسط به ریال")
+        t.s("amount").latin().toLongOrNull()?.takeIf {it>0}?.let {
+            Text(it.rials(),style=MaterialTheme.typography.bodyMedium)
+        }
+    }
+    var showDate by remember {mutableStateOf(false)}
+    BoxCard {
+        Text(if(loanForm)"سررسید بعدی" else "زمان یادآوری",fontWeight=FontWeight.Bold)
+        Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)){
+            FilledTonalButton({showDate=!showDate},Modifier.weight(1.5f),contentPadding=PaddingValues(8.dp)){Text(t.s("date").fa())}
+            FilledTonalButton({
+                val time=java.time.LocalTime.parse(t.s("clock"))
+                TimePickerDialog(c,{_,h,m->set("clock",h.pad()+":"+m.pad())},time.hour,time.minute,true).show()
+            },Modifier.weight(1f),contentPadding=PaddingValues(8.dp)){Text(t.s("clock").fa())}
+        }
+        if(showDate){
+            var focus by remember {mutableStateOf(day(stamp(t.s("date"),"12:00")))}
+            Calendar(focus,emptyList()){focus=it}
+            Btn("انتخاب "+focus.pretty(),true){set("date",focus.toString());showDate=false}
+        }
+    }
+    HorizontalDivider()
+    Row(Modifier.fillMaxWidth().clickable {more=!more}.padding(vertical=10.dp),horizontalArrangement=Arrangement.SpaceBetween){
+        Text(if(loanForm)"یادآوری و جزئیات" else "تکرار، یادآوری و جزئیات")
+        Glyph(if(more)5 else 4)
+    }
+    if(more){
+        if(!loanForm){
+            options("unit",listOf("یک بار","روزانه","هفتگی","ماهانه","سالانه"))
+            if(t.optInt("unit")>0)field("step","فاصلهٔ تکرار")
+        }
+        field("before","یادآوری زودتر، دقیقه (۱۰،۳۰)")
+        field("desc","توضیح");field("category","دسته");field("priority","اولویت")
+    }
+    Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween,verticalAlignment=androidx.compose.ui.Alignment.CenterVertically){
+        Text("پیامک خودکار");Switch(sms,{sms=it})
+    }
+    if(sms){
     field("to","نام:شماره، نام:شماره")
     Btn("از مخاطبان"){runCatching {pick.launch(Intent(Intent.ACTION_PICK,ContactsContract.CommonDataKinds.Phone.CONTENT_URI))}}
     field("msg","متن پیامک")
@@ -265,8 +395,9 @@ class Main:ComponentActivity(){
             "سررسید قسط" to "سررسید قسط {عنوان} در {تاریخ} است.",
             "دارو" to "وقت مصرف {عنوان} است.","تولد" to "{نام} عزیز، تولدت مبارک!").forEach {(label,text)->Btn(label){set("msg",text)}}
     }
+    }
     var parts=0
-    if(t.s("msg").isNotBlank()){
+    if(sms && t.s("msg").isNotBlank()){
         if(t.optBoolean("paused"))Text("ذخیرهٔ این کار، ارسال خودکار پیامک را فعال می‌کند.")
         options("when",listOf("سر موعد","زودتر","پس از انجام","بی‌پاسخ"))
         if(t.optInt("when")==1)field("early","چند دقیقه زودتر")
@@ -276,12 +407,17 @@ class Main:ComponentActivity(){
         Text("${recipients(t).size} گیرنده • مجموع $parts بخش • هزینه با سیم‌کارت شما".fa())
     }
     if(error.isNotBlank())Text(error,color=MaterialTheme.colorScheme.error)
-    Strip {
-        Btn("ذخیره",true){
+    Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(10.dp)){
+        Button(onClick={
             runCatching {
                 val v=J(t.toString())
-                for(k in listOf("total","paid","amount","step","before","early","to"))v.put(k,t.s(k).latin())
+                v.remove("selected")
+                if(!sms)v.put("msg","").put("to","")
+                else require(v.s("msg").isNotBlank())
+                for(k in listOf("total","paid","amount","step","before","early"))v.put(k,t.s(k).latin())
+                v.put("to",v.s("to").latin())
                 require(v.s("title").isNotBlank())
+                require(!loanForm || v.s("total").isNotBlank())
                 val due=stamp(t.s("date"),t.s("clock"))
                 require(v.s("before").split(",","،").all {it.isBlank() || (it.trim().toIntOrNull()?:0) in 1..525600})
                 require(v.optInt("step") in 1..100)
@@ -289,16 +425,16 @@ class Main:ComponentActivity(){
                     require(v.optInt("total") in 1..600 && v.optInt("paid") in 0 until v.optInt("total") && v.optLong("amount") in 1..Long.MAX_VALUE/600)
                     v.put("unit",3).put("step",1)
                 }
-                if(t.s("msg").isNotBlank()){
+                if(sms && t.s("msg").isNotBlank()){
                     require(parts>0 && recipients(v).keys.all {it.matches(Regex("[+]?[0-9]{3,15}"))} && due>now() && v.optInt("early") in 1..525600)
                     require(recipients(v).values.all {SmsManager.getDefault().divideMessage(render(draftFor(v,due),it)).size<=30})
                 }
-                db.save(v.put("paused",false).put("due",due).put("anchor",if(source.due==due)source.optInt("anchor") else day(due).d)
+                db.save(v.put("paused",false).put("due",due).put("anchor",if(source.due>0 && day(source.due)==day(due))source.optInt("anchor") else day(due).d)
                     .put("snooze",0).put("floor",now()))
-                back()
+                saved()
             }.onFailure {error="عنوان، تاریخ، ساعت، تعداد و مبلغ یا مشخصات پیامک را بررسی کنید. زمان پیامک باید در آینده باشد."}
-        }
-        Btn("انصراف",click=back)
+        },modifier=Modifier.weight(1f).heightIn(min=50.dp),shape=RoundedCornerShape(14.dp),
+            colors=ButtonDefaults.buttonColors(orange,navy)){Text("ذخیره",fontWeight=FontWeight.Bold)}
     }
 }
 fun draftFor(t:J,due:Long)=J(t.toString()).put("due",due)
@@ -334,11 +470,16 @@ fun draftFor(t:J,due:Long)=J(t.toString()).put("due",due)
         c.contentResolver.takePersistableUriPermission(uri,Intent.FLAG_GRANT_READ_URI_PERMISSION)
         db.put("prefs",p.put("tone",uri.toString()))
     }.onFailure {c.note("دسترسی به صدا ممکن نیست")}}
+    BoxCard {
+    Title("نمایش و صدا")
     Strip {
         Btn("تاریک",p.optBoolean("dark",isSystemInDarkTheme())){db.put("prefs",p.put("dark",!p.optBoolean("dark",(c.resources.configuration.uiMode and 48)==32)))}
         Btn("نمای ساده",p.optBoolean("big")){db.put("prefs",p.put("big",!p.optBoolean("big")))}
         Btn("صدای زنگ"){tone.launch(arrayOf("audio/*"))}
     }
+    }
+    BoxCard {
+    Title("سیم‌کارت و پیامک")
     Btn("مجوز تلفن و ارسال پیامک"){grant.launch(arrayOf("android.permission.READ_PHONE_STATE","android.permission.SEND_SMS"))}
     var number by remember {mutableStateOf("")}
     var sim by remember {mutableIntStateOf(-1)}
@@ -347,12 +488,15 @@ fun draftFor(t:J,due:Long)=J(t.toString()).put("due",due)
     Btn("ارسال پیامک آزمایشی به خودم"){
         if(number.latin().matches(Regex("[+]?[0-9]{5,15}")))db.send(J().put("id","test").put("due",now()).put("sim",sim).put("to",number.latin()).put("msg","آزمایش سر وقت"))
     }
+    }
+    BoxCard {
     Title("بانک‌ها")
     Text("فقط برداشت‌های جدید از فرستنده‌های زیر بررسی می‌شوند. مبلغ بدون واحد به ریال است.")
     Field("نام یا شمارهٔ فرستنده، با ویرگول",p.s("bank")){db.put("prefs",p.put("bank",it))}
     Btn("مجوز دریافت و خواندن پیامک بانک"){grant.launch(arrayOf("android.permission.RECEIVE_SMS","android.permission.READ_SMS"))}
     Btn("بررسی پیامک‌های ۳۰ روز اخیر بانک‌های انتخابی"){
         runCatching {c.note("${db.readInbox()} برداشت جدید".fa())}.onFailure {c.note("فرستنده و مجوز خواندن را بررسی کنید")}
+    }
     }
     Title("نسخهٔ پشتیبان")
     Text("فایل شامل اطلاعات شخصی و پیامک‌های خروجی است. آن را در محل امن نگه دارید. بازیابی اطلاعات فعلی را جایگزین می‌کند و ارسال خودکار را تا ویرایش و ذخیرهٔ دوبارهٔ هر کار متوقف می‌کند.")
